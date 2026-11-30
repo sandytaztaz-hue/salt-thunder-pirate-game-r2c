@@ -1,63 +1,49 @@
-// Entrypoint for the make.fun entry.
-// It gathers the game and its screenshots into the output folder
-// and writes the dossier that describes the entry.
-// Run by the kit's Node runtime; uses only the Node standard library.
-
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-// The repository root is the folder that holds this file.
 const repoRoot = path.dirname(fileURLToPath(import.meta.url));
+const outDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
 
-// The kit tells us where to put the finished entry; fall back to /output.
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-
-// Start from a clean output folder.
-rmSync(outputDir, { recursive: true, force: true });
-mkdirSync(outputDir, { recursive: true });
-
-// Both input folders must be present under the repository root.
 const gameDir = path.join(repoRoot, 'game');
-const screenshotsDir = path.join(repoRoot, 'screenshots');
-if (!existsSync(gameDir) || !statSync(gameDir).isDirectory()) {
-  throw new Error(`Missing required directory: ${gameDir}`);
+const shotsDir = path.join(repoRoot, 'screenshots');
+
+if (!fs.existsSync(gameDir) || !fs.statSync(gameDir).isDirectory()) {
+  throw new Error('missing required directory: game/ under ' + repoRoot);
 }
-if (!existsSync(screenshotsDir) || !statSync(screenshotsDir).isDirectory()) {
-  throw new Error(`Missing required directory: ${screenshotsDir}`);
+if (!fs.existsSync(shotsDir) || !fs.statSync(shotsDir).isDirectory()) {
+  throw new Error('missing required directory: screenshots/ under ' + repoRoot);
 }
 
-// The screenshots folder must hold exactly four image files.
-const imageFiles = readdirSync(screenshotsDir)
-  .filter((name) => /\.(png|jpe?g)$/i.test(name))
-  .sort();
-if (imageFiles.length !== 4) {
-  throw new Error(`Expected 4 screenshots, found ${imageFiles.length}`);
+const shotFiles = fs.readdirSync(shotsDir).filter(function (f) {
+  return /\.(png|jpe?g)$/i.test(f);
+});
+if (shotFiles.length !== 4) {
+  throw new Error('screenshots/ must hold exactly 4 image files, found ' + shotFiles.length);
 }
-
-// No single screenshot may be larger than 256 KiB.
-const maxScreenshotBytes = 262144;
-for (const name of imageFiles) {
-  const filePath = path.join(screenshotsDir, name);
-  const size = statSync(filePath).size;
-  if (size > maxScreenshotBytes) {
-    throw new Error(`Screenshot ${name} is ${size} bytes, over the ${maxScreenshotBytes} byte limit`);
+for (const f of shotFiles) {
+  const st = fs.statSync(path.join(shotsDir, f));
+  if (!st.isFile()) {
+    throw new Error('screenshots/ entry is not a file: ' + f);
+  }
+  if (st.size > 262144) {
+    throw new Error('screenshot ' + f + ' is ' + st.size + ' bytes, over the 262144-byte cap');
   }
 }
 
-// Copy the game and the screenshots into the output folder.
-cpSync(gameDir, path.join(outputDir, 'game'), { recursive: true });
-cpSync(screenshotsDir, path.join(outputDir, 'screenshots'), { recursive: true });
+fs.rmSync(outDir, { recursive: true, force: true });
+fs.mkdirSync(outDir, { recursive: true });
+fs.cpSync(gameDir, path.join(outDir, 'game'), { recursive: true });
+fs.cpSync(shotsDir, path.join(outDir, 'screenshots'), { recursive: true });
 
-// Build the dossier from the repository contents.
-const dossier = await buildDossier(repoRoot, {
-  text_max_bytes: 1000000,
+const dossier = buildDossier(outDir, {
+  text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
+  game_max_files: 993,
+  game_max_bytes: 50331648,
+  game_path_max_bytes: 1000,
 });
 
-// Save the dossier as indented JSON with a trailing newline.
-writeFileSync(
-  path.join(outputDir, 'dossier.json'),
-  JSON.stringify(dossier, null, 2) + '\n',
-);
+fs.writeFileSync(path.join(outDir, 'dossier.json'), dossier);
+console.log('dossier written: ' + path.join(outDir, 'dossier.json') + ' (' + dossier.length + ' bytes)');
